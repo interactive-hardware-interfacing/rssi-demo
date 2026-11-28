@@ -30,11 +30,14 @@ export function initViews(instrument, views, tabs, onChange) {
   function go(id) {
     show(id);
     const url = id ? '#' + id : location.pathname + location.search;
-    history.replaceState(null, '', url);
+    // pushState, not replaceState: each tab is a history entry, so Back returns
+    // to the instrument instead of leaving the site.
+    if (url !== location.pathname + location.search + location.hash) history.pushState(null, '', url);
   }
   for (const t of tabs) t.addEventListener('click', e => { e.preventDefault(); go(t.dataset.view || ''); });
   for (const el of Object.values(views)) el.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => go('')));
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+  window.addEventListener('popstate', () => show(location.hash.slice(1)));
   show(location.hash.slice(1));
   return { go, get current() { return current; } };
 }

@@ -18,7 +18,7 @@
  *   logger.mark('walked to door');  const {blob, name} = logger.toZip({source:'board'});
  */
 
-const MAX_BYTES = 200 * 1024 * 1024;
+const MAX_BYTES = 50 * 1024 * 1024;
 
 export class CaptureLogger {
   /** @param {Record<string,string[]>} tables  name → column names (no "t_s" needed; added for you) */
@@ -32,6 +32,7 @@ export class CaptureLogger {
     this.rows = Object.fromEntries(Object.keys(this.tables).map(k => [k, []]));
     this.marks = [];
     this.count = 0; this.bytes = 0; this.full = false;
+    this.saved = true;            // false once there is data that has not been downloaded
     this.extra = [];              // {name, bytes} binary files the page adds (e.g. .npy)
   }
   start() { this.reset(); this.recording = true; this.startedAt = new Date(); this._t0 = performance.now(); this.onChange(this); }
@@ -42,15 +43,20 @@ export class CaptureLogger {
   push(table, values) {
     if (!this.recording || this.full) return;
     const row = [this.t().toFixed(3), ...values.map(v => v == null ? '' : typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(3)) : csvq(String(v)))].join(',') + '\n';
-    this.rows[table].push(row); this.bytes += row.length; this.count++;
+    this.rows[table].push(row); this.bytes += row.length; this.count++; this.saved = false;
     if (this.bytes > MAX_BYTES) { this.full = true; this.recording = false; }
     if ((this.count & 15) === 0 || this.full) this.onChange(this);
   }
-  /** A labelled event. Works whether or not recording (it starts a recording if none). Returns the mark. */
+  /** True when a stopped log holds rows or marks that were never downloaded. */
+  get unsaved() { return !this.recording && !this.saved && (this.count > 0 || this.marks.length > 0); }
+  /**
+   * A labelled event. Works whether or not recording: with nothing recorded yet it
+   * starts a recording; after Stop it is added to the stopped log (never wipes it).
+   */
   mark(label) {
-    if (!this.recording && !this.full) this.start();
+    if (!this.recording && !this.full && !this.count && !this.marks.length) this.start();
     const m = { t: this.t(), iso: new Date().toISOString(), label: label || `mark ${this.marks.length + 1}` };
-    this.marks.push(m); this.bytes += 40 + m.label.length;
+    this.marks.push(m); this.bytes += 40 + m.label.length; this.saved = false;
     this.onChange(this);
     return m;
   }
@@ -89,13 +95,17 @@ export function bindLogPanel(logger, $, { isConnected, meta, log = () => {} }) {
     else { st.textContent = 'Connect or start the simulator, then record.'; st.className = 'recstatus'; }
   };
   logger.onChange = paint;
-  $('#recStart').addEventListener('click', () => { logger.start(); log('[log] recording\n'); });
+  $('#recStart').addEventListener('click', () => {
+    if (logger.unsaved && !confirm('The last recording has not been downloaded. Discard it and start a new one?')) return;
+    logger.start(); log('[log] recording\n');
+  });
   $('#recStop').addEventListener('click', () => { logger.stop(); log(`[log] stopped: ${logger.count} rows, ${logger.marks.length} marks, ${fmtBytes(logger.bytes)}\n`); });
   $('#recDownload').addEventListener('click', () => {
     const { blob, name } = logger.toZip(meta());
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = lastUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    logger.saved = true;
     log(`[log] ${name} (${fmtBytes(blob.size)})\n`);
   });
   const doMark = () => {

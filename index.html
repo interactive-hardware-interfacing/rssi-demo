@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Spline+Sans+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=0.2.0">
+<link rel="stylesheet" href="css/style.css?v=0.3.0">
 </head>
 <body>
 <div class="wrap">
@@ -35,7 +35,7 @@
   <button id="connect" class="primary">Connect bridge</button>
   <button id="sim">Try without hardware</button>
   <button id="disconnect">Disconnect</button>
-  <button id="power">Step power (sim)</button>
+  <button id="power" hidden title="Stands in for the button on the TX board">Step power (sim)</button>
   <span id="link" class="bad">LINK LOST</span>
   <span id="status">Not connected</span>
   <button id="presenter" class="small" aria-pressed="false" title="Big and quiet, for the projector (P / Esc)">Presenter</button>
@@ -45,8 +45,18 @@
   This browser can’t open USB serial ports. Use <strong>Chrome</strong> or <strong>Edge</strong> on a laptop or desktop. <strong>Try without hardware</strong> works anywhere.
 </div>
 
+<div class="identrow" data-presenter="hide">
+  <span class="inline" title="The bridge only counts frames that start with the magic byte and come from this node. 0 = any node.">Filter:</span>
+  <label class="inline" for="identMagic">magic byte</label>
+  <input id="identMagic" class="identin" value="0xA5" spellcheck="false" autocomplete="off">
+  <label class="inline" for="identNode">node ID</label>
+  <input id="identNode" class="identin" value="1" spellcheck="false" autocomplete="off" title="0 = any node">
+  <span id="identline" class="inline"></span>
+  <span id="filterstat" class="inline warn"></span>
+</div>
+
 <div class="stats">
-  <div><div class="n" id="rssi">—</div><div class="k">RSSI (dBm)</div></div>
+  <div><div class="n" id="rssi">—</div><div class="k" id="rssiK">RSSI (dBm)</div></div>
   <div><div class="n" id="success">—</div><div class="k">success rate</div></div>
   <div><div class="n" id="txpow">—</div><div class="k">TX power (dBm)</div></div>
 </div>
@@ -60,7 +70,8 @@
   <div class="panel" data-presenter="hero">
     <h2>Signal vs distance</h2>
     <canvas id="bars" width="300" height="150"></canvas>
-    <label class="inline" style="margin-top:8px"><input type="checkbox" id="showmodel" checked> show free-space path-loss curve</label>
+    <label class="inline" style="margin-top:8px"><input type="checkbox" id="showmodel" checked> fit a path-loss curve (needs numeric distances)</label>
+    <p class="tag" id="fitline"></p>
   </div>
 </div>
 
@@ -71,7 +82,7 @@
       <label for="distance">Distance label (e.g. metres)</label>
       <input id="distance" placeholder="5">
     </div>
-    <button id="mark" class="primary">Mark distance</button>
+    <button id="mark" class="primary" disabled>Mark distance</button>
     <button id="resetrun">Reset run</button>
   </div>
   <div class="walkrow">
@@ -81,8 +92,9 @@
     <input id="walkstep" type="number" value="5" step="1" style="width:70px"> <span class="inline">to the distance each time</span>
     <span id="walkcount"></span>
   </div>
-  <p class="tag">Stand at a taped floor mark, type the distance, and press <strong>Mark distance</strong>. Each press averages
-    the last couple of seconds and adds a bar. Press <strong>Reset run</strong> to start a fresh group.</p>
+  <p class="tag">Stand at a taped floor mark, type the distance (in metres, say), press <strong>Mark distance</strong> and hold still:
+    the page samples the next 3 seconds there and adds a point. Nothing arriving is plotted as <em>no link</em>, not skipped.
+    The walk test instead marks the 3 seconds before each tick. Press <strong>Reset run</strong> to start a fresh group.</p>
 </div>
 
 <div class="panel logpanel" data-presenter="hide">
@@ -98,10 +110,10 @@
 </div>
 
 <div class="termpanel" data-presenter="hide">
-  <div class="termbar"><span class="dots"><i></i><i></i><i></i></span><span>serial log · 115200 8N1</span></div>
+  <div class="termbar"><span class="dots"><i></i><i></i><i></i></span><span>serial log · 115200 8N1 · page → bridge: MAGIC &lt;n&gt; · NODE &lt;n&gt; · CFG?</span></div>
   <div id="log"></div>
   <div class="logbar">
-    <input id="logcmd" placeholder="Line sent to the bridge (ignored in simulator)">
+    <input id="logcmd" placeholder="e.g. NODE 0 — accept any node · CFG?" autocomplete="off" spellcheck="false">
     <button id="logsend" class="small">Send</button>
   </div>
 </div>
@@ -198,6 +210,13 @@
   </div>
 
   <div class="panel fwpanel">
+    <div class="fwrow identrow">
+      <label class="inline" for="fwMagic">Install with magic byte</label>
+      <input id="fwMagic" class="identin" value="0xA5" spellcheck="false" autocomplete="off">
+      <label class="inline" for="fwNode">TX node ID</label>
+      <input id="fwNode" class="identin" value="1" spellcheck="false" autocomplete="off">
+      <span class="tag">Same as the instrument’s filter.</span>
+    </div>
     <div class="fwrow">
       <button id="fwInstallBridge" class="primary">Install bridge</button>
       <button id="fwInstallTx" class="primary">Install TX</button>
@@ -223,7 +242,7 @@
   <details>
     <summary>Doing it by hand instead</summary>
     <ul>
-      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bridge/code.py</code> or <code>firmware/tx/code.py</code>, then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>.</li>
+      <li><strong>Thonny:</strong> Tools → Options → Interpreter → <em>CircuitPython (generic)</em>, pick the port, open <code>firmware/bridge/code.py</code> or <code>firmware/tx/code.py</code> (set <code>MAGIC</code> and <code>NODE_ID</code> at the top to the kit’s values), then File → Save as… → <em>CircuitPython device</em>, name it <code>code.py</code>.</li>
       <li><strong>CircuitPython from a terminal:</strong> <code>pip install esptool</code>, then <code>esptool.py --chip esp32c3 --port COMn erase_flash</code> and <code>esptool.py --chip esp32c3 --port COMn write_flash 0x0 adafruit-circuitpython-seeed_xiao_esp32c3-en_US-&lt;version&gt;.bin</code>.</li>
       <li>The REPL exchange the page uses is written out in <a href="https://github.com/interactive-hardware-interfacing/rssi-demo/blob/main/PROTOCOL.md">PROTOCOL.md</a>.</li>
     </ul>
@@ -246,13 +265,15 @@
     signal fade smoothly while delivery holds… until it suddenly doesn’t.
   </p>
   <p><strong>Try this during the tour:</strong> start close, press <strong>Mark distance</strong>, then walk to each
-    taped mark and mark again. The bar chart fills in. Press the button on the sender to drop the transmit
-    power and watch the whole curve shift in.</p>
+    taped mark and mark again. The chart fills in, and with numbers as distances the page fits a path-loss
+    exponent: 2 in free space, usually 2.5–4 indoors. Press the button on the sender to drop the transmit
+    power (20 → 2 dBm in 6 dB steps) and watch the whole curve shift down.</p>
 
   <h3>How it works</h3>
   <p>
     TX sends 10 sequenced packets/sec → the bridge reports each one’s RSSI and counts sequence gaps as loss →
-    this page averages a sliding window for the gauges and bins it by the distance you mark. Pressing the
+    this page averages the last 3 seconds for the gauges (counting what <em>didn’t</em> arrive, so a dead link reads 0 %)
+    and samples 3 fresh seconds at each distance you mark. Pressing the
     sender’s button sets <code>wifi.radio.tx_power</code>; the firmware reads back the <em>actual</em> value the
     radio accepted and puts it in the packet, so the TX-power readout is real, not what we asked for.
     The line format is in
@@ -260,8 +281,10 @@
   </p>
   <p><strong>Known quirks:</strong></p>
   <ul>
-    <li>RSSI is noisy — that’s real, not a bug. The sliding-window average smooths it for the gauges.</li>
+    <li>RSSI is noisy — that’s real, not a bug. The 3-second average smooths it for the gauges.</li>
+    <li>The ESP32-C3 transmits between about 2 and 20 dBm; the button steps through 2, 8, 14 and 20. At 20 dBm a 1 Mbit/s ESP-NOW link can cross a whole building with almost no loss, so to see the cliff indoors, step down to 2 dBm (or take the antenna off the TX).</li>
     <li>The simulator’s <strong>Step power</strong> button stands in for the real button on the TX board; with hardware, press the board’s button.</li>
+    <li>The magic byte / node ID filter keeps a neighbouring board from pulling your average around. It isn’t security.</li>
     <li>LINK LOST means no packet for about a second; it clears on the next one.</li>
   </ul>
 
@@ -269,7 +292,8 @@
   <table>
     <tr><th>Part</th><th>What it is</th></tr>
     <tr><td><code>index.html</code>, <code>css/</code>, <code>js/</code></td><td>This page. No build step, no framework; view source and you have it.</td></tr>
-    <tr><td><code>js/app.js</code></td><td>Gauges, the RSSI trace, and the distance bar chart.</td></tr>
+    <tr><td><code>js/app.js</code></td><td>Gauges, the RSSI trace, and the signal-vs-distance chart with its path-loss fit.</td></tr>
+    <tr><td><code>js/ident.js</code></td><td>The magic byte / node ID setting: baked into firmware on install, sent to the bridge as its filter.</td></tr>
     <tr><td><code>js/logger.js</code>, <code>js/presenter.js</code></td><td>Data logging (CSV zip with marks) and presenter mode.</td></tr>
     <tr><td><code>js/bridge.js</code>, <code>js/sim.js</code></td><td>Web Serial reader for the bridge’s line-JSON, and a simulator that walks a fake sender away.</td></tr>
     <tr><td><code>js/device/</code>, <code>flasher/</code></td><td>The Firmware tab: CircuitPython raw REPL, and esptool-js for bare boards.</td></tr>
@@ -281,7 +305,7 @@
 </section>
 
 <footer>
-  Range &amp; RSSI v0.2.0 · Last updated 2026-11-06 · Part of
+  Range &amp; RSSI v0.3.0 · Last updated 2026-11-27 · Part of
   <a href="https://interactive-hardware-interfacing.github.io/">Interactive Hardware Interfacing</a>.
   Works in Chrome and Edge via Web Serial.
   <a href="https://github.com/interactive-hardware-interfacing/rssi-demo/blob/main/LICENSE">GPL-2.0</a>, except <code>flasher/</code> —
@@ -290,6 +314,6 @@
 </footer>
 
 </div>
-<script type="module" src="js/app.js?v=0.2.0"></script>
+<script type="module" src="js/app.js?v=0.3.0"></script>
 </body>
 </html>

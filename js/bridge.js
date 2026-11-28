@@ -31,7 +31,7 @@ export class Bridge {
     this.port = port;
     this.writer = port.writable?.getWriter() ?? null;
     this.keepReading = true;
-    this._readLoop();            // runs in background
+    this._loop = this._readLoop(); // runs in background; disconnect() waits for it
     return true;
   }
 
@@ -66,8 +66,21 @@ export class Bridge {
         }
       }
     } catch (e) {
-      if (this.keepReading) this.onClose(e);
+      // A read error (board unplugged, buffer overrun) ends the session. Close the
+      // port here too, or the next Connect to the same board fails with "already open".
+      if (this.keepReading) {
+        this.keepReading = false;
+        await this._closePort();
+        this.onClose(e);
+      }
     }
+  }
+
+  async _closePort() {
+    try { this.writer?.releaseLock(); } catch {}
+    this.writer = null;
+    try { await this.port?.close(); } catch {}
+    this.port = null;
   }
 
   async send(text) {
@@ -78,10 +91,10 @@ export class Bridge {
   async disconnect() {
     this.keepReading = false;
     try { await this.reader?.cancel(); } catch {}
-    try { this.writer?.releaseLock(); } catch {}
-    this.writer = null;
-    try { await this.port?.close(); } catch {}
-    this.port = null;
+    // Wait for the read loop to release its lock: port.close() refuses while the
+    // readable stream is still locked, which would leave the port open.
+    try { await this._loop; } catch {}
+    await this._closePort();
   }
 }
 

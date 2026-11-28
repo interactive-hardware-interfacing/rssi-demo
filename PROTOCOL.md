@@ -7,9 +7,31 @@ the page needs is defined here.
 ## Link
 
 - USB serial (native USB Serial/JTAG on the XIAO C3), **115200 baud, 8N1**.
-- The bridge is **print-only**: it emits lines, it doesn't require commands.
-  The page may send text lines (the serial-log box); the firmware ignores them.
-- Both boards pin **Wi-Fi channel 6**.
+- The bridge prints line-JSON and accepts a few one-line commands (below).
+- Both boards pin **Wi-Fi channel 6**. If pinning fails a board prints a
+  `warning: could not pin channel …` line (not JSON; the page logs it).
+
+## Magic byte, node ID and the bridge's filter
+
+Every frame starts with the kit's **magic byte** (default `0xA5`) and names
+its sender in byte 2 (**node ID**, default 1). The Firmware tab writes both
+into the `MAGIC = …` / `NODE_ID = …` lines of each file. The bridge passes on
+only frames with its magic byte, its node ID (0 = any) and msg_type 0x20; the
+rest are counted in `stats.ignored`. That keeps a neighbouring board from
+pulling the RSSI average around. It is not security.
+
+## Page → bridge commands
+
+One per line:
+
+```
+MAGIC <0-255>     accept frames whose byte 0 is this
+NODE <0-255>      ... and whose byte 2 is this; 0 = any node
+CFG?              repeat the current settings (a `cfg` line)
+```
+
+A bridge that was already running when the page connects never sends its
+`hello`, so the page sends `MAGIC` and `NODE` right after connecting.
 
 ## Bridge → page: line-JSON
 
@@ -19,21 +41,34 @@ until the newline arrives; lines that aren't valid JSON are skipped.
 
 ### `hello` — once at startup
 ```json
-{"t":"hello","role":"bridge","proto":1,"channel":6}
+{"t":"hello","role":"bridge","proto":2,"channel":6,"magic":165,"node":1}
 ```
+
+### `cfg` — answer to MAGIC / NODE / CFG?
+Same fields as `hello`, with `"t":"cfg"`.
+
+### `stats` — every 2 s
+```json
+{"t":"stats","ignored":0,"overflow":0}
+```
+- `ignored` — frames that failed the filter (since boot).
+- `overflow` — frames dropped because the bridge's receive buffer was full
+  (`espnow.ESPNow.read_failure`). They show up as gaps, but they're not radio loss.
 
 ### `pkt` — one per received ESP-NOW packet
 ```json
 {"t":"pkt","seq":1234,"mac":"7c9ebda10f20","rssi":-42,
  "len":20,"hex":"a501...","crc_ok":true,"ms":987654,
- "fields":{"tx_dbm":-4.0},"gap":0}
+ "fields":{"node_id":1,"seq":1234,"uptime_ms":123400,"tx_dbm":8.0},"gap":0}
 ```
-- `seq` — sequence number from the payload (or `null` if undecodable).
+Only frames that pass the filter are sent.
+
+- `seq` — sequence number from the payload.
 - `mac` — sender MAC, hex, no separators.
 - `rssi` — radio RSSI in **dBm**, from the ESP-NOW packet metadata.
 - `len` / `hex` — payload length and the full raw payload as hex.
 - `crc_ok` — did the payload's CRC32 check out.
-- `ms` — ms since the sender booted.
+- `ms` — the **bridge's** clock (ms since it booted) when the frame arrived.
 - `gap` — packets missing since the last one (seq delta − 1). Drives the loss count.
 - `fields` — the decoded payload (below).
 
@@ -48,13 +83,13 @@ freezing.
 
 | Off | Len | Field        | Type | Notes                                   |
 |-----|-----|--------------|------|-----------------------------------------|
-| 0   | 1   | `magic`      | u8   | 0xA5                                    |
+| 0   | 1   | `magic`      | u8   | kit magic byte, default 0xA5            |
 | 1   | 1   | `version`    | u8   | 0x01                                    |
 | 2   | 1   | `node_id`    | u8   | sender id                               |
 | 3   | 1   | `msg_type`   | u8   | 0x20 = rssi-demo                        |
 | 4   | 4   | `seq`        | u32  | sequence number                         |
 | 8   | 4   | `uptime_ms`  | u32  | ms since sender boot                    |
-| 12  | 2   | `tx_dbm_x10` | s16  | **actual** tx power × 10 (−40 = −4.0 dBm)|
+| 12  | 2   | `tx_dbm_x10` | s16  | **actual** tx power × 10 (80 = 8.0 dBm) |
 | 14  | 2   | `reserved`   | u16  | 0                                       |
 | 16  | 4   | `crc32`      | u32  | CRC32 (zlib) of bytes 0..15             |
 
@@ -63,15 +98,21 @@ The bridge emits the decoded power as `fields.tx_dbm` (a float in dBm).
 ## What the page uses
 
 - `obj.rssi` — received signal strength (dBm), straight from the ESP-NOW packet.
-- `obj.gap` — packets missing since the last one; the page counts these as loss.
+- `obj.seq` and arrival time — the page estimates the sender's rate from the
+  sequence numbers (about 10/s) and reports success as packets received in the
+  last 3 s ÷ packets sent in that time. Counting by time, not by arrivals,
+  means a dead link reads 0 % instead of keeping its last value.
+- `obj.gap` — packets missing since the last one; logged in `packets.csv`.
 - `obj.fields.tx_dbm` — the sender’s current transmit power.
 
 ## TX power
 
-The sender’s button steps `wifi.radio.tx_power` through `[-12, -4, 4, 10]` dBm,
-then **reads the value back** and sends whatever the radio actually accepted —
-the C3 clamps to the levels it supports, so the readout is the true power, not
-the requested one.
+The sender’s button steps `wifi.radio.tx_power` through `[2, 8, 14, 20]` dBm,
+then **reads the value back** and sends whatever the radio actually accepted.
+The ESP32-C3 accepts about 2–20 dBm (in 0.25 dB units); a value outside that is
+refused, and CircuitPython ignores the refusal, so the power just doesn't
+change. Before v0.3 the steps were `[-12, -4, 4, 10]` and the two lowest did
+nothing.
 
 ## Checking it by hand
 
@@ -93,7 +134,8 @@ It is CircuitPython's raw REPL, the exchange Thonny and mpremote use:
 | soft reboot | `\x04` at the friendly prompt | boot output until the firmware announces itself (15 s max) |
 
 The page sends `firmware/bridge/code.py` or `firmware/tx/code.py`, whichever
-role was clicked. The write is `f=open('code.py','wb')`, then one
+role was clicked, with its `MAGIC = …` and `NODE_ID = …` lines set to the
+page's values. The write is `f=open('code.py','wb')`, then one
 `f.write(b'…')` per 384-byte chunk, `f.close()`, then the board prints
 `os.stat` size and `binascii.crc32` of the file read back in 512-byte pieces.
 Both must match what was sent. After the reboot the page waits for the

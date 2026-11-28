@@ -2,8 +2,9 @@
 
 A browser demo of wireless range: carry one Seeed XIAO ESP32-C3 away from
 another and watch the signal strength fall and packets start to drop. Live RSSI
-and success-rate gauges, a scrolling RSSI trace, and a bar chart of signal and
-loss vs. distance you build by marking taped floor positions. Over Web Serial,
+and success-rate gauges, a scrolling RSSI trace, and a chart of signal and loss
+vs. distance you build by marking taped floor positions, with a fitted
+path-loss exponent. Over Web Serial,
 no install, no server.
 
 **Live page:** <https://interactive-hardware-interfacing.github.io/rssi-demo/>
@@ -14,9 +15,14 @@ Self-contained — copies nothing from the other demos at runtime.
 
 ## What you see
 
-- **RSSI** (dBm) and **success rate** over a sliding window, plus the sender’s **TX power**.
-- **RSSI over time** — a scrolling trace as the sender moves.
-- **Signal vs distance** — press *Mark distance* at each floor mark to add a bar.
+- **RSSI** (dBm) and **success rate** over the last 3 seconds, plus the sender’s **TX power**.
+  The success rate counts the packets that didn't arrive, so a dead link reads 0 %.
+- **RSSI over time** — a scrolling trace as the sender moves; gaps where nothing arrived.
+- **Signal vs distance** — press *Mark distance* at each floor mark and hold still for 3 seconds.
+  Numeric distances get a real distance axis and a fitted path-loss exponent; a mark with nothing
+  arriving is plotted as *no link*.
+- **Filter** — the magic byte and node ID the bridge accepts, so a neighbouring board can't pull
+  the average around. The Firmware tab installs the boards with the same values.
 
 ## Hardware
 
@@ -25,7 +31,8 @@ Two XIAO ESP32-C3 boards with u.FL antennas:
 - **Bridge** — plugged into the laptop; runs [`firmware/bridge/code.py`](firmware/bridge/code.py).
 - **TX** — USB-bank powered, with a pushbutton on D1→GND; runs [`firmware/tx/code.py`](firmware/tx/code.py).
 
-The button steps transmit power (“turn up the volume”). No wiring between the
+The button steps transmit power through 2, 8, 14 and 20 dBm (“turn up the
+volume”); the ESP32-C3 accepts about 2–20 dBm. No wiring between the
 boards — they talk over the air. See [`wiring/`](wiring/) and [`PROTOCOL.md`](PROTOCOL.md).
 
 ## Putting the firmware on the boards

@@ -233,3 +233,14 @@ body.presenter button.small { font-size: 16px; }
 .walkrow { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 10px; }
 .walkrow .inline { color: var(--muted); }
 #walkcount { font-family: var(--mono); color: var(--yellow); font-size: 15px; min-width: 2.5em; text-align: right; }
+
+/* ---- packet identity (magic byte / node ID) ---- */
+.identrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 10px 0; }
+.identin { width: 72px; font-family: var(--mono); text-align: center; text-transform: none; }
+.identin.bad { outline: 2px solid var(--err); }
+#identline { font-size: 13px; } #identline.warn { color: var(--warn); }
+.inline.warn { color: var(--warn); font-size: 13px; }
+#fitline { font-size: 13px; margin-top: 6px; }
+
+/* the hidden attribute always wins over a display rule */
+[hidden] { display: none !important; }
