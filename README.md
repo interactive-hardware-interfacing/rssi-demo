@@ -59,6 +59,8 @@ pick it on the Firmware tab, click **Flash CircuitPython**. That path uses
 | `js/install.js`, `js/device/` | The Firmware tab: CircuitPython raw REPL over Web Serial (write, verify, reboot). |
 | `flasher/` | CircuitPython flashing for a bare board (esptool-js). Apache-2.0, see `LICENSES.md`. |
 | `firmware/bridge/code.py`, `firmware/tx/code.py` | One CircuitPython file per role. |
+| `tests/`, `.github/workflows/check.yml` | Automated checks; see [Checks](#checks). |
+| `fonts/`, `favicon.svg` | Self-hosted fonts (OFL-1.1, see `LICENSES.md`) and the tab icon. |
 | `PROTOCOL.md`, `wiring/` | The serial contract and the hookup. |
 
 ## Logging data
@@ -85,6 +87,19 @@ python -m http.server 8000
 
 then open <http://localhost:8000/>. Web Serial needs HTTPS or localhost; ES
 modules won’t load from `file://`.
+
+## Checks
+
+`.github/workflows/check.yml` runs on every push and pull request (the Pages
+deploy is separate). None of it needs a board:
+
+| check | runs |
+|---|---|
+| page files | `node tests/check_imports.mjs`: every module parses, every relative import exists, every `$('#id')` is in `index.html`, every stylesheet and font file is in the repo, nothing loads from another site |
+| firmware | `python tests/firmware_test.py`: the bridge and TX firmware run together against a simulated ESP-NOW radio (`tests/airsim.py`, CircuitPython modules mocked) and the test checks what the bridge prints: one power step per press through 2/8/14/20 dBm, the node filter, the idle heartbeat |
+| page | `python tests/page_test.py`: opens the page in headless Chrome, runs the simulator and clicks through it; fails on any script or console error or any request to another site (`pip install playwright` to run it yourself) |
+
+The hardware test is still you and the boards.
 
 ## Browser support
 
