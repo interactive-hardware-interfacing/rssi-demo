@@ -63,6 +63,18 @@ check(wait_for(lambda: of(br, 'idle'), 3), 'idle heartbeat')
 errs = air.stop()
 check(not errs, 'no board raised: %s' % errs)
 
+print('rssi: struct format strings CircuitPython can parse')
+# CPython ignores spaces in struct formats; CircuitPython reads a space as a type
+# code and raises "bad typecode". airsim runs the firmware on CPython, so the
+# simulated run above cannot catch this: check the source instead.
+STRUCT_CALL = re.compile(r'struct\.(?:pack|pack_into|unpack|unpack_from|calcsize)\(\s*([\'"])(.*?)\1')
+for role in ('bridge', 'tx'):
+    src = open(FW + '/%s/code.py' % role).read()
+    fmts = [m.group(2) for m in STRUCT_CALL.finditer(src)]
+    check(fmts, '%s: found its struct calls' % role)
+    bad = [f for f in fmts if re.search(r'\s', f)]
+    check(not bad, '%s: no whitespace in struct formats: %s' % (role, bad or 'none'))
+
 print('rssi: power steps are ones the ESP32-C3 accepts')
 src = open(FW + '/tx/code.py').read()
 steps = eval(re.search(r'^POWER_STEPS\s*=\s*(\[[^\]]*\])', src, re.M).group(1))

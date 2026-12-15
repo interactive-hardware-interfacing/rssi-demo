@@ -11,12 +11,16 @@
 #   MAGIC <0-255>
 #   NODE <0-255>       0 = any node
 #
+# Struct format strings must not contain spaces: CircuitPython reads a space
+# as a type code and raises "bad typecode" (CPython ignores it).
+#
 # Line format:
 #   {"t":"hello","role":"bridge","proto":2,"channel":6,"magic":165,"node":1}
 #   {"t":"pkt","seq":<u32>,"mac":"...","rssi":-42,"len":20,
 #    "hex":"...","crc_ok":true,"ms":123,"fields":{"tx_dbm":20.0,...},"gap":0}
 #   {"t":"cfg",...}  {"t":"idle","ms":123}  {"t":"stats","ignored":0,"overflow":0}
 
+import os
 import time
 import struct
 import binascii
@@ -33,9 +37,13 @@ MAGIC = 0xA5           # the Firmware tab sets this; MAGIC <n> changes it live
 NODE_ID = 1            # node to accept, 0 = any; NODE <n> changes it live
 MSG_TYPE = 0x20
 
+# The access point only pins the radio to CHANNEL; nobody is meant to join it.
+# A random WPA2 password (new every boot) and one station slot keep it closed.
+AP_PASSWORD = binascii.hexlify(os.urandom(8)).decode()
+
 wifi.radio.enabled = True
 try:
-    wifi.radio.start_ap(ssid="rssi-demo-br", channel=CHANNEL)
+    wifi.radio.start_ap(ssid="rssi-demo-br", password=AP_PASSWORD, channel=CHANNEL, max_connections=1)
 except Exception as ex:
     print("warning: could not pin channel", CHANNEL, "-", ex)
 
@@ -58,7 +66,7 @@ def decode(msg):
         return None, False
     body, crc_rx = msg[:16], struct.unpack_from("<I", msg, 16)[0]
     crc_ok = (binascii.crc32(body) & 0xFFFFFFFF) == crc_rx
-    magic, ver, node_id, msg_type, seq, uptime_ms, tx_x10, _res = struct.unpack_from("<BBBB I I h H", body, 0)
+    magic, ver, node_id, msg_type, seq, uptime_ms, tx_x10, _res = struct.unpack_from("<BBBBIIhH", body, 0)
     fields = {"node_id": node_id, "seq": seq, "uptime_ms": uptime_ms, "tx_dbm": tx_x10 / 10.0}
     return fields, crc_ok
 
@@ -87,7 +95,8 @@ last_seq = None
 last_rx = time.monotonic_ns() // 1_000_000
 idle_sent = False
 ignored = 0
-next_stats = time.monotonic() + 2
+STATS_MS = 2000
+next_stats = last_rx + STATS_MS
 line = ""
 
 while True:
@@ -103,12 +112,18 @@ while True:
                 idle_sent = False
                 last_rx = now
                 seq = fields["seq"]
+                # gap = packets missing since the last one. A seq at or below the
+                # last one means the TX rebooted (seq restarts at 0) or a frame
+                # was repeated: nothing can be said about loss, so gap = 0. Long
+                # outages are counted in full; there is no cap.
+                # A frame that fails its CRC has an untrustworthy seq: report it
+                # with gap 0 and leave last_seq alone so the next good frame's
+                # gap is still right.
                 gap = 0
-                if last_seq is not None:
-                    gap = (seq - last_seq - 1) & 0xFFFFFFFF
-                    if gap > 1000:
-                        gap = 0
-                last_seq = seq
+                if crc_ok:
+                    if last_seq is not None and seq > last_seq:
+                        gap = seq - last_seq - 1
+                    last_seq = seq
                 emit({
                     "t": "pkt", "seq": seq, "mac": binascii.hexlify(bytes(p.mac)).decode(),
                     "rssi": p.rssi, "len": len(msg), "hex": binascii.hexlify(msg).decode(),
@@ -118,8 +133,8 @@ while True:
     if (now - last_rx) > IDLE_MS and not idle_sent:
         emit({"t": "idle", "ms": now})
         idle_sent = True
-    if time.monotonic() >= next_stats:
-        next_stats = time.monotonic() + 2
+    if now >= next_stats:
+        next_stats = now + STATS_MS
         emit({"t": "stats", "ignored": ignored, "overflow": e.read_failure})
 
     while supervisor.runtime.serial_bytes_available:

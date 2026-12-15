@@ -273,8 +273,9 @@
     TX sends 10 sequenced packets/sec → the bridge reports each one’s RSSI and counts sequence gaps as loss →
     this page averages the last 3 seconds for the gauges (counting what <em>didn’t</em> arrive, so a dead link reads 0 %)
     and samples 3 fresh seconds at each distance you mark. Pressing the
-    sender’s button sets <code>wifi.radio.tx_power</code>; the firmware reads back the <em>actual</em> value the
-    radio accepted and puts it in the packet, so the TX-power readout is real, not what we asked for.
+    sender’s button sets <code>wifi.radio.tx_power</code>; the firmware reads back the value the
+    radio accepted and puts it in the packet, so the TX-power readout is the setting the radio took, not just what we asked for
+    (it is the configured maximum, not a measured output power).
     The line format is in
     <a href="https://github.com/interactive-hardware-interfacing/rssi-demo/blob/main/PROTOCOL.md">PROTOCOL.md</a>.
   </p>

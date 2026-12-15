@@ -8,8 +8,10 @@ the page needs is defined here.
 
 - USB serial (native USB Serial/JTAG on the XIAO C3), **115200 baud, 8N1**.
 - The bridge prints line-JSON and accepts a few one-line commands (below).
-- Both boards pin **Wi-Fi channel 6**. If pinning fails a board prints a
-  `warning: could not pin channel …` line (not JSON; the page logs it).
+- Both boards pin **Wi-Fi channel 6** by starting an access point on it. The
+  access point is not meant to be joined: it uses WPA2 with a random password
+  generated at every boot and allows one station. If pinning fails a board
+  prints a `warning: could not pin channel …` line (not JSON; the page logs it).
 
 ## Magic byte, node ID and the bridge's filter
 
@@ -69,7 +71,11 @@ Only frames that pass the filter are sent.
 - `len` / `hex` — payload length and the full raw payload as hex.
 - `crc_ok` — did the payload's CRC32 check out.
 - `ms` — the **bridge's** clock (ms since it booted) when the frame arrived.
-- `gap` — packets missing since the last one (seq delta − 1). Drives the loss count.
+- `gap` — packets missing since the last one (seq delta − 1), with no upper cap.
+  0 when the seq did not go up (the TX rebooted and restarted at 0, or a frame
+  repeated), after a `MAGIC`/`NODE` change, and on a frame that fails its CRC
+  (its seq can't be trusted, so it doesn't move the count either). Logged in `packets.csv`; the
+  page's success rate is counted by time, not from `gap`.
 - `fields` — the decoded payload (below).
 
 ### `idle` — heartbeat when nothing arrives
@@ -89,7 +95,7 @@ freezing.
 | 3   | 1   | `msg_type`   | u8   | 0x20 = rssi-demo                        |
 | 4   | 4   | `seq`        | u32  | sequence number                         |
 | 8   | 4   | `uptime_ms`  | u32  | ms since sender boot                    |
-| 12  | 2   | `tx_dbm_x10` | s16  | **actual** tx power × 10 (80 = 8.0 dBm) |
+| 12  | 2   | `tx_dbm_x10` | s16  | tx power read back × 10 (80 = 8.0 dBm)  |
 | 14  | 2   | `reserved`   | u16  | 0                                       |
 | 16  | 4   | `crc32`      | u32  | CRC32 (zlib) of bytes 0..15             |
 
@@ -108,7 +114,9 @@ The bridge emits the decoded power as `fields.tx_dbm` (a float in dBm).
 ## TX power
 
 The sender’s button steps `wifi.radio.tx_power` through `[2, 8, 14, 20]` dBm,
-then **reads the value back** and sends whatever the radio actually accepted.
+then **reads the value back** and sends whatever the radio accepted. That is
+the configured maximum (`esp_wifi_get_max_tx_power`), not a measured output
+power: the PHY may transmit below it at some data rates.
 The ESP32-C3 accepts about 2–20 dBm (in 0.25 dB units); a value outside that is
 refused, and CircuitPython ignores the refusal, so the power just doesn't
 change. Before v0.3 the steps were `[-12, -4, 4, 10]` and the two lowest did

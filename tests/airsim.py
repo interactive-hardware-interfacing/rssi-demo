@@ -246,7 +246,16 @@ class _Radio:
     def mac_address(self):
         return cur().mac
 
-    def start_ap(self, ssid, password="", *, channel=1, **k):
+    def start_ap(self, ssid, password="", *, channel=1, authmode=(), max_connections=4):
+        # The argument checks CircuitPython's wifi.Radio.start_ap makes.
+        if not 1 <= len(ssid) <= 32:
+            raise ValueError("ssid length must be 1-32")
+        if password and not 8 <= len(password) <= 64:
+            raise ValueError("password length must be 8-64")
+        if not 1 <= channel <= 165:
+            raise ValueError("channel must be 1-165")
+        if not 0 <= max_connections <= 10:
+            raise ValueError("max_connections must be 0-10")
         cur().channel = channel
 
     def stop_ap(self):
