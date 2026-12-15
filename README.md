@@ -17,10 +17,14 @@ Self-contained — copies nothing from the other demos at runtime.
 
 - **RSSI** (dBm) and **success rate** over the last 3 seconds, plus the sender’s **TX power**.
   The success rate counts the packets that didn't arrive, so a dead link reads 0 %.
-- **RSSI over time** — a scrolling trace as the sender moves; gaps where nothing arrived.
+- **RSSI over time** — a scrolling trace as the sender moves; a red gap where nothing arrived
+  for a quarter of a second (about two packets missed in a row).
 - **Signal vs distance** — press *Mark distance* at each floor mark and hold still for 3 seconds.
-  Numeric distances get a real distance axis and a fitted path-loss exponent; a mark with nothing
-  arriving is plotted as *no link*.
+  Numeric distances (`5`, `2.5 m`, `10 ft`, `30 cm`; a bare number is metres) get a real distance
+  axis and a fitted path-loss exponent; a mark with nothing arriving is plotted as *no link*.
+  Marks under 50 % success are drawn hollow and left out of the fit (only the strongest packets
+  get through there, so their average reads high). Marks taken at different TX powers are shifted
+  to the latest power before fitting.
 - **Filter** — the magic byte and node ID the bridge accepts, so a neighbouring board can't pull
   the average around. The Firmware tab installs the boards with the same values.
 
@@ -67,17 +71,26 @@ pick it on the Firmware tab, click **Flash CircuitPython**. That path uses
 
 The **Data logging** panel records while connected (simulator included) and
 hands over one `.zip`: `packets.csv` (every packet: seq, RSSI, gap, TX
-power, CRC), `distance.csv` (every *Mark distance*: avg RSSI, success rate,
+power, CRC; a packet that fails its CRC is logged with `crc_ok` 0 and counted
+as lost), `distance.csv` (every *Mark distance*: avg RSSI, success rate,
 counts), and `marks.csv` (labelled events from the **Mark** box — "antenna
-off", "door closed"). Nothing touches disk until you click Download.
+off", "door closed"). Nothing touches disk until you click Download; closing
+the tab with data that was never downloaded asks first.
 
 **Walk test** marks a distance automatically every 5–20 s and bumps the
-label by a fixed step, so one person can pace the hallway alone. The
-**free-space path-loss curve** (−20·log₁₀ d, fitted to the first mark) is
-drawn over the bars; the gap between it and the measurements is the room.
+label by a fixed step (keeping its unit), so one person can pace the hallway
+alone. A manual *Mark distance* leaves the label as typed. The
+**free-space path-loss curve** (−20·log₁₀ d, through the closest mark used
+in the fit) is drawn over the marks; the gap between it and the measurements
+is the room.
 
 **Presenter** (or press `P`) hides the log and settings and enlarges the
 charts and numbers for a projector. `Esc` leaves it; the choice is remembered.
+
+**Serial permissions.** Disconnecting (or finishing an install) also *forgets*
+the port, revoking this site's Web Serial permission for it. Every repo's page
+on `interactive-hardware-interfacing.github.io` shares one origin, so a kept
+grant would let any of them reopen the board without asking.
 
 ## Run locally
 

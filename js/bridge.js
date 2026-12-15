@@ -44,7 +44,10 @@ export class Bridge {
         try {
           for (;;) {
             const { value, done } = await this.reader.read();
-            if (done) break;
+            // done with keepReading still set: we didn't cancel, so the port ended
+            // its stream (some USB bridges do this on unplug instead of erroring).
+            // Treat it like a read error so the page hears about it.
+            if (done) { if (this.keepReading) throw new Error('the port closed its read stream'); break; }
             if (!value) continue;
             const text = decoder.decode(value, { stream: true });
             this.onRaw(text);
@@ -80,6 +83,11 @@ export class Bridge {
     try { this.writer?.releaseLock(); } catch {}
     this.writer = null;
     try { await this.port?.close(); } catch {}
+    // Revoke this site's permission for the port. Web Serial grants are per
+    // origin, and every repo's page on this github.io host shares the origin;
+    // forgetting the port stops another page there from reopening the board
+    // without asking. Connect always shows the chooser anyway.
+    try { await this.port?.forget?.(); } catch {}
     this.port = null;
   }
 

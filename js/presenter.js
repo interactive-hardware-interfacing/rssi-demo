@@ -8,10 +8,11 @@
  * doc tabs), enlarges anything marked data-presenter="hero" (the main chart
  * and the headline numbers), and bumps the base font. Everything keeps
  * running; it is CSS only. Escape or the button leaves it. The choice is
- * remembered per browser so a laptop set up once stays set up.
+ * remembered per browser (for this demo) so a laptop set up once stays set up.
  */
 export function initPresenter(button) {
-  const KEY = 'presenter';
+  // Prefixed: every demo on this github.io host shares one localStorage.
+  const KEY = 'rssi-demo:presenter';
   const set = on => {
     document.body.classList.toggle('presenter', on);
     button.textContent = on ? 'Exit presenter' : 'Presenter';

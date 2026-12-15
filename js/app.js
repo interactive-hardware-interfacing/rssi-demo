@@ -48,6 +48,14 @@ ident.onChange(async () => {
   try { await ident.sendToBridge(bridge); log(`→ MAGIC ${ident.get().magic} / NODE ${ident.get().node}\n`); } catch (e) { log('[error] ' + e.message + '\n'); }
 });
 let ignored0 = null, overflow0 = null;
+let statIgnored = 0, statOverflow = 0, crcBad = 0;   // since this connection
+function paintFilterStat() {
+  const parts = [];
+  if (statIgnored) parts.push(`${statIgnored} frames ignored (other magic byte, node or type)`);
+  if (statOverflow) parts.push(`${statOverflow} lost to a full bridge buffer, not the radio`);
+  if (crcBad) parts.push(`${crcBad} failed their CRC (counted as lost, logged with crc_ok 0)`);
+  $('#filterstat').textContent = parts.join(' · ');
+}
 
 // ---- received packets, by time ----
 // Success rate = packets received in the last WIN_S seconds ÷ packets the TX
@@ -80,6 +88,12 @@ let lastRssi = null, lastTxDbm = null, connectedAt = 0;
 // ---- time series ----
 const tsCanvas = $('#series'), tsCtx = tsCanvas.getContext('2d');
 const tsData = []; const TS_MAX = 240; let tsCount = 0;
+// The trace ticks at 10 Hz, the same nominal rate as the TX but on another
+// clock, and USB hands packets over in bursts. "Did a packet land in this
+// tick?" would flicker red on a perfect link, so a tick is a gap only when
+// nothing has arrived for GAP_S: about two packets missed in a row.
+const GAP_S = 0.25;
+let lastPktT = -Infinity;
 const RSSI_LO = -100, RSSI_HI = -10;
 function drawSeries() {
   const { W, H } = fitCanvas(tsCanvas, tsCtx);
@@ -108,7 +122,28 @@ function drawSeries() {
 }
 
 // ---- distance marks + chart ----
-let marks = []; // {distance (label), d (number|null), avgRssi|null, successPct, recv, tx}
+let marks = []; // {distance (label), d (metres|null), avgRssi|null, successPct, recv, tx}
+
+// Marks below this success rate stay on the chart but are left out of the fit:
+// near the edge of range only the strongest packets get through, so their
+// average RSSI reads high and would pull the fitted exponent down.
+const FIT_MIN_SUCCESS = 50;
+
+// Distance labels: a number with an optional unit, converted to metres. A bare
+// number is taken as metres. (The fitted exponent n doesn't depend on the unit,
+// only on not mixing units, which the conversion takes care of.)
+const UNIT_M = { '': 1, m: 1, meter: 1, meters: 1, metre: 1, metres: 1, cm: 0.01, mm: 0.001,
+  ft: 0.3048, foot: 0.3048, feet: 0.3048, "'": 0.3048, in: 0.0254, inch: 0.0254, inches: 0.0254, '"': 0.0254 };
+const DIST_RE = /^\s*(\d+(?:\.\d+)?|\.\d+)\s*([a-z'"]*)\s*$/i;
+function parseDistance(label) {
+  const m = DIST_RE.exec(label);
+  if (!m) return { d: null, why: '' };                       // not a number: a plain label
+  const k = UNIT_M[m[2].toLowerCase()];
+  if (k == null) return { d: null, why: `unknown unit "${m[2]}" (use m, cm, mm, ft or in)` };
+  const d = parseFloat(m[1]) * k;
+  if (!(d > 0)) return { d: null, why: 'the distance must be greater than 0' };
+  return { d, why: '' };
+}
 const barCanvas = $('#bars'), barCtx = barCanvas.getContext('2d');
 
 /** Least-squares fit of rssi = A − 10·n·log10(d) over marks with a link and a numeric distance. */
@@ -153,21 +188,44 @@ function drawBars() {
   barCtx.strokeStyle = cssVar('--grid'); barCtx.fillStyle = cssVar('--muted'); barCtx.font = '10px system-ui, sans-serif';
   for (let db = -90; db <= hi; db += 20) { const y = yOf(db); barCtx.globalAlpha = 0.5; barCtx.beginPath(); barCtx.moveTo(padL, y); barCtx.lineTo(W - padR, y); barCtx.stroke(); barCtx.globalAlpha = 1; barCtx.fillText(String(db), 2, y + 3); }
 
-  // fitted path-loss curve, and free space (n = 2) through the same first point
-  const withLink = marks.filter(m => numeric && m.avgRssi != null);
-  const fit = $('#showmodel').checked ? fitPathLoss(withLink) : null;
+  // fitted path-loss curve, and free space (n = 2) through the same first point.
+  // Marks taken at different TX powers can't share one fit as raw RSSI, so
+  // each is shifted to the latest mark's power first (RSSI moves dB for dB
+  // with TX power); the shifted position is drawn as a hollow ring.
+  const withLink = numeric ? marks.filter(m => m.avgRssi != null) : [];
+  const mixed = new Set(withLink.map(m => m.tx)).size > 1;
+  const refTx = mixed ? [...withLink].reverse().find(m => m.tx != null)?.tx ?? null : null;
+  const normRssi = m => mixed ? (m.tx == null || refTx == null ? null : m.avgRssi + (refTx - m.tx)) : m.avgRssi;
+  const lowSuccess = withLink.filter(m => m.successPct < FIT_MIN_SUCCESS);
+  const fitPts = withLink.filter(m => m.successPct >= FIT_MIN_SUCCESS && normRssi(m) != null).map(m => ({ d: m.d, avgRssi: normRssi(m) }));
+  const fit = $('#showmodel').checked ? fitPathLoss(fitPts) : null;
   if (fit) {
-    const dmin = Math.min(...withLink.map(m => m.d)), dmax = Math.max(...withLink.map(m => m.d));
+    const dmin = Math.min(...fitPts.map(m => m.d)), dmax = Math.max(...fitPts.map(m => m.d));
     const curve = (n, A, style, color) => {
       barCtx.save(); barCtx.strokeStyle = color; barCtx.setLineDash(style); barCtx.lineWidth = 2; barCtx.beginPath();
       for (let k = 0; k <= 40; k++) { const d = dmin + (dmax - dmin) * k / 40; const m = { d }; const y = yOf(A - 10 * n * Math.log10(d)); k ? barCtx.lineTo(xOf(m), y) : barCtx.moveTo(xOf(m), y); }
       barCtx.stroke(); barCtx.restore();
     };
-    const first = withLink.reduce((a, b) => a.d <= b.d ? a : b);
+    const first = fitPts.reduce((a, b) => a.d <= b.d ? a : b);
     curve(2, first.avgRssi + 20 * Math.log10(first.d), [2, 4], cssVar('--faint'));
     curve(fit.n, fit.A, [6, 4], cssVar('--yellow'));
-    $('#fitline').textContent = `Yellow: fitted path-loss exponent n ≈ ${fit.n.toFixed(1)} over ${withLink.length} marks. Grey: free space (n = 2). Indoors is usually 2.5–4. Red cap: share of packets lost.`;
-  } else $('#fitline').textContent = numeric || !marks.length ? '' : 'Type numbers as distances to get a real distance axis and a path-loss fit.';
+    if (mixed) {   // where each mark at another power lands once shifted to refTx
+      barCtx.save(); barCtx.strokeStyle = cssVar('--accent'); barCtx.lineWidth = 1;
+      for (const m of withLink) {
+        const r = normRssi(m); if (r == null || m.tx === refTx || m.successPct < FIT_MIN_SUCCESS) continue;
+        const x = xOf(m), y0 = yOf(m.avgRssi), y1 = yOf(r);
+        barCtx.setLineDash([2, 2]); barCtx.beginPath(); barCtx.moveTo(x, y0); barCtx.lineTo(x, y1); barCtx.stroke();
+        barCtx.setLineDash([]); barCtx.beginPath(); barCtx.arc(x, y1, 4, 0, Math.PI * 2); barCtx.stroke();
+      }
+      barCtx.restore();
+    }
+    $('#fitline').textContent = `Yellow: fitted path-loss exponent n ≈ ${fit.n.toFixed(1)} over ${fitPts.length} marks` +
+      (mixed ? `, with every mark shifted to ${refTx.toFixed(0)} dBm TX (rings)` : '') +
+      (lowSuccess.length ? `; ${lowSuccess.length} mark${lowSuccess.length > 1 ? 's' : ''} under ${FIT_MIN_SUCCESS} % success left out (hollow: only the strongest packets got through)` : '') +
+      '. Grey: free space (n = 2). Indoors is usually 2.5–4. Red cap: share of packets lost. Distances in metres.';
+  } else $('#fitline').textContent = !marks.length ? ''
+    : !numeric ? 'Type numbers as distances (5, 2.5 m, 10 ft) to get a real distance axis and a path-loss fit.'
+    : $('#showmodel').checked && withLink.length >= 2 ? `The fit needs two marks at different distances with at least ${FIT_MIN_SUCCESS} % success.` : '';
 
   // the marks: a dot per mark, a red cap for the share lost, ✕ for no link
   const powers = new Set(marks.map(m => m.tx));
@@ -180,7 +238,9 @@ function drawBars() {
       barCtx.fillStyle = cssVar('--err'); barCtx.fillText('no link', x, y - 9);
     } else {
       const y = yOf(m.avgRssi);
-      barCtx.fillStyle = cssVar('--accent'); barCtx.beginPath(); barCtx.arc(x, y, 5, 0, Math.PI * 2); barCtx.fill();
+      barCtx.beginPath(); barCtx.arc(x, y, 5, 0, Math.PI * 2);
+      if (numeric && m.successPct < FIT_MIN_SUCCESS) { barCtx.strokeStyle = cssVar('--accent'); barCtx.lineWidth = 2; barCtx.stroke(); }   // left out of the fit
+      else { barCtx.fillStyle = cssVar('--accent'); barCtx.fill(); }
       const lossFrac = Math.max(0, Math.min(1, (100 - m.successPct) / 100));
       if (lossFrac > 0.02) { barCtx.fillStyle = cssVar('--err'); barCtx.fillRect(x - 10, y - 12, 20 * lossFrac, 3); }
       barCtx.fillStyle = cssVar('--muted');
@@ -190,14 +250,13 @@ function drawBars() {
   }
   barCtx.textAlign = 'left';
   barCtx.fillStyle = cssVar('--muted');
-  barCtx.fillText('avg RSSI, dBm' + (powers.size > 1 ? ' (@ TX dBm)' : ''), padL, 12);
+  barCtx.fillText('avg RSSI, dBm' + (powers.size > 1 ? ' (@ TX dBm)' : '') + (numeric ? ' · distance in m' : ''), padL, 12);
 }
 
 // ---- line handler ----
 function setLink(up) { const el = $('#link'); el.textContent = up ? 'LINK UP' : 'LINK LOST'; el.className = up ? 'ok' : 'bad'; }
 function showFilter(o) { $('#identline').textContent = o.magic == null ? '' : `bridge accepts magic ${hex2(o.magic)}, ${o.node ? 'node ' + o.node : 'any node'}`; }
 
-let tickHad = false;     // did a packet arrive since the last series tick?
 function onLine(obj) {
   if (obj.t === 'hello') {
     log(`[bridge] channel ${obj.channel}, proto ${obj.proto ?? 1}${obj.simulated ? ' (sim)' : ''}\n`);
@@ -211,19 +270,26 @@ function onLine(obj) {
   if (obj.t === 'error') { log(`[bridge error] ${obj.msg}\n`); return; }
   if (obj.t === 'stats') {
     if (ignored0 == null) { ignored0 = obj.ignored; overflow0 = obj.overflow; }
-    const ig = obj.ignored - ignored0, ov = obj.overflow - overflow0;
-    $('#filterstat').textContent = `${ig ? ig + ' frames ignored (other magic byte, node or type)' : ''}${ig && ov ? ' · ' : ''}${ov ? ov + ' lost to a full bridge buffer, not the radio' : ''}`;
+    statIgnored = obj.ignored - ignored0; statOverflow = obj.overflow - overflow0;
+    paintFilterStat();
     return;
   }
   if (obj.t === 'idle') { setLink(false); return; }
-  if (obj.t !== 'pkt' || typeof obj.rssi !== 'number' || obj.crc_ok === false) return;
+  if (obj.t !== 'pkt' || typeof obj.rssi !== 'number') return;
+  if (obj.crc_ok === false) {
+    // A corrupted payload: its seq and TX power can't be trusted, so it is not
+    // counted as received (it shows as loss) but it is logged, with crc_ok 0.
+    crcBad++; paintFilterStat();
+    logger.push('packets', [new Date().toISOString(), obj.seq, obj.rssi, obj.gap || 0, null, 0]);
+    return;
+  }
   setLink(true);
   lastRssi = obj.rssi;
   if (obj.fields && typeof obj.fields.tx_dbm === 'number') lastTxDbm = obj.fields.tx_dbm;
   rx.push({ t: now(), seq: obj.seq, rssi: obj.rssi, tx: lastTxDbm });
   pruneRx();
-  tickHad = true;
-  logger.push('packets', [new Date().toISOString(), obj.seq, obj.rssi, obj.gap || 0, lastTxDbm, 1]);
+  lastPktT = now();
+  logger.push('packets', [new Date().toISOString(), obj.seq, obj.rssi, obj.gap || 0, lastTxDbm, obj.crc_ok === true ? 1 : null]);
   if (sampling) sampling.n++;
 }
 
@@ -239,10 +305,10 @@ function refresh() {
   $('#rssiK').textContent = `RSSI (dBm, ${WIN_S} s avg)`;
 }
 setInterval(refresh, 250);
-// The series ticks at 10 Hz: the latest RSSI, or a gap when nothing arrived.
+// The series ticks at 10 Hz: the latest RSSI, or a gap when nothing has arrived for GAP_S.
 setInterval(() => {
   if (!bridge) return;
-  tsData.push(tickHad ? lastRssi : null); tsCount++; tickHad = false;
+  tsData.push(now() - lastPktT <= GAP_S ? lastRssi : null); tsCount++;
   while (tsData.length > TS_MAX) tsData.shift();
   drawSeries();
 }, 100);
@@ -263,8 +329,10 @@ async function start(useSim) {
   bridge = useSim ? new SimBridge(ident.get()) : new Bridge();
   bridge.onLine = onLine;
   bridge.onRaw = t => { if (!useSim) log(t); };
-  bridge.onClose = e => { log(`\n[closed] ${e?.message || ''}\n`); bridge = null; setStatus('Disconnected', false); setLink(false); };
-  ignored0 = overflow0 = null; rx = []; connectedAt = now();
+  // Unplugged (or the port died): stop the walk test and any mark in progress
+  // first, or they would keep adding "no link" points with no bridge attached.
+  bridge.onClose = e => { walkStop(); sampleCancel(); log(`\n[closed] ${e?.message || ''}\n`); bridge = null; setStatus('Disconnected', false); setLink(false); };
+  ignored0 = overflow0 = null; statIgnored = statOverflow = crcBad = 0; rx = []; lastPktT = -Infinity; connectedAt = now();
   try {
     log(useSim ? '[sim] starting\n' : '[serial] requesting port\n');
     await bridge.connect();
@@ -272,7 +340,14 @@ async function start(useSim) {
     setStatus(useSim ? 'Simulator running' : 'Bridge connected', true);
     // A bridge that was already running never says hello; send the filter now.
     await ident.sendToBridge(bridge);
-  } catch (e) { log(`[error] ${e.message}\n`); bridge = null; setStatus(e.message, false); }
+  } catch (e) {
+    log(`[error] ${e.message}\n`);
+    // connect() may have opened the port before the failure: close it, or the
+    // read loop keeps running and the next Connect finds the port already open.
+    const b = bridge; bridge = null;
+    if (b) { try { await b.disconnect(); } catch {} }
+    setStatus(e.message, false);
+  }
 }
 async function stop() { walkStop(); sampleCancel(); if (bridge) { try { await bridge.disconnect(); } catch {} } bridge = null; setStatus('Not connected', false); setLink(false); log('[disconnected]\n'); }
 
@@ -288,8 +363,9 @@ const SAMPLE_S = 3;
 let sampling = null;      // {dist, t0, timer, n}
 function recordMark(dist, t0, t1) {
   const s = statsBetween(t0, t1);
-  const d = parseFloat(dist);
-  const m = { distance: dist, d: Number.isFinite(d) && /^\s*[\d.]+\s*[a-z]*\s*$/i.test(dist) ? d : null, avgRssi: s.avgRssi, successPct: s.successPct, recv: s.recv, tx: s.tx };
+  const { d, why } = parseDistance(dist);
+  if (why) log(`[mark] "${dist}": ${why}. It is plotted by its label, so the chart uses one slot per mark and skips the fit.\n`);
+  const m = { distance: dist, d, avgRssi: s.avgRssi, successPct: s.successPct, recv: s.recv, tx: s.tx };
   marks.push(m);
   log(s.avgRssi == null
     ? `[mark] ${dist}: no packets in ${(t1 - t0).toFixed(0)} s — no link\n`
@@ -297,7 +373,11 @@ function recordMark(dist, t0, t1) {
   logger.push('distance', [new Date().toISOString(), dist, s.avgRssi, s.successPct, s.recv, Math.max(0, s.expected - s.recv), s.tx]);
   drawBars();
 }
-function bumpDistance(dist, step) { const num = parseFloat(dist); if (!Number.isNaN(num)) $('#distance').value = String(+(num + step).toFixed(3)); }
+/** Walk test: add `step` to the number in the label and keep its unit ("10 ft" → "15 ft"). */
+function bumpDistance(dist, step) {
+  const m = DIST_RE.exec(dist);
+  if (m) $('#distance').value = String(+(parseFloat(m[1]) + step).toFixed(3)) + (m[2] ? ' ' + m[2] : '');
+}
 function sampleCancel() { if (sampling) { clearInterval(sampling.timer); sampling = null; $('#mark').textContent = 'Mark distance'; } }
 $('#mark').addEventListener('click', () => {
   if (!bridge) return;
@@ -308,8 +388,7 @@ $('#mark').addEventListener('click', () => {
     const left = SAMPLE_S - (now() - t0);
     if (left > 0) { $('#mark').textContent = `Hold still… ${left.toFixed(1)} s (cancel)`; return; }
     const s = sampling; sampleCancel();
-    recordMark(s.dist, s.t0, now());
-    bumpDistance(s.dist, Number($('#walkstep').value) || 5);
+    recordMark(s.dist, s.t0, now());   // the label stays as typed; only the walk test steps it
   }, 100) };
 });
 $('#showmodel').addEventListener('change', drawBars);
@@ -324,6 +403,7 @@ $('#walkauto').addEventListener('change', () => {
   walkLeft = every;
   log(`[walk] auto-marking every ${every} s — start walking\n`);
   walkTimer = setInterval(() => {
+    if (!bridge) { walkStop(); return; }
     walkLeft--;
     $('#walkcount').textContent = walkLeft + 's';
     if (walkLeft <= 0) {
@@ -379,8 +459,12 @@ const logger = new CaptureLogger({
 }, 'rssi-demo');
 const paintLog = bindLogPanel(logger, $, {
   isConnected: () => !!bridge,
-  meta: () => ({ source: simulated ? 'simulator' : 'board', notes: `packets.csv: one row per received packet; gap = packets missing before it.\ndistance.csv: one row per distance mark. A manual mark samples ${SAMPLE_S} s after the button press; a walk-test mark covers the ${SAMPLE_S} s before it. avg_rssi_dbm is empty when nothing arrived (no link).` }),
+  meta: () => ({ source: simulated ? 'simulator' : 'board', notes: `packets.csv: one row per received packet; gap = packets missing before it; crc_ok 0 = the payload failed its CRC (its seq and TX power are not trusted, and it counts as lost).\ndistance.csv: one row per distance mark. A manual mark samples ${SAMPLE_S} s after the button press; a walk-test mark covers the ${SAMPLE_S} s before it. avg_rssi_dbm is empty when nothing arrived (no link).` }),
   log,
+});
+// The log lives only in memory: ask before the tab closes on data never downloaded.
+window.addEventListener('beforeunload', e => {
+  if (!logger.saved && (logger.count || logger.marks.length)) { e.preventDefault(); e.returnValue = ''; }
 });
 // marks also show on the time series as a tick
 const markTicks = [];

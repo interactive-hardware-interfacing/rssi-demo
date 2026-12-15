@@ -67,7 +67,7 @@ export function initInstall(ui, { releaseSerial = async () => {} } = {}) {
         log('set ' + (hasNode ? ui.ident.describe() : ui.ident.describe().split(',')[0]), 'ok');
       }
       if (ui.patch) text = ui.patch(role, text, log);
-      log(`${path}: ${text.length} bytes`);
+      log(`${path}: ${new TextEncoder().encode(text).length} bytes`);
 
       phase('choose the board\'s port in the chooser');
       link = new SerialLink();

@@ -78,7 +78,7 @@
   <h2>Walk the board away</h2>
   <div class="markbar">
     <div>
-      <label for="distance">Distance label (e.g. metres)</label>
+      <label for="distance">Distance (m, or 10 ft, 30 cm…)</label>
       <input id="distance" placeholder="5">
     </div>
     <button id="mark" class="primary" disabled>Mark distance</button>
@@ -91,9 +91,10 @@
     <input id="walkstep" type="number" value="5" step="1" style="width:70px"> <span class="inline">to the distance each time</span>
     <span id="walkcount"></span>
   </div>
-  <p class="tag">Stand at a taped floor mark, type the distance (in metres, say), press <strong>Mark distance</strong> and hold still:
+  <p class="tag">Stand at a taped floor mark, type the distance (a bare number is metres; <code>10 ft</code> or <code>30 cm</code> work too), press <strong>Mark distance</strong> and hold still:
     the page samples the next 3 seconds there and adds a point. Nothing arriving is plotted as <em>no link</em>, not skipped.
-    The walk test instead marks the 3 seconds before each tick. Press <strong>Reset run</strong> to start a fresh group.</p>
+    Marks under 50 % success are drawn hollow and left out of the fit. The walk test instead marks the 3 seconds before each tick
+    and steps the distance for you. Press <strong>Reset run</strong> to start a fresh group.</p>
 </div>
 
 <div class="panel logpanel" data-presenter="hide">
