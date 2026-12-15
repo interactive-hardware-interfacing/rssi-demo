@@ -103,8 +103,10 @@ modules won’t load from `file://`.
 
 ## Checks
 
-`.github/workflows/check.yml` runs on every push and pull request (the Pages
-deploy is separate). None of it needs a board:
+`.github/workflows/check.yml` runs on every push and pull request, and the
+Pages deploy (`pages.yml`) only publishes a commit on `main` after these checks
+pass on it. Workflow actions are pinned to commit SHAs and Playwright to a
+version. None of it needs a board:
 
 | check | runs |
 |---|---|
