@@ -108,7 +108,7 @@ deploy is separate). None of it needs a board:
 
 | check | runs |
 |---|---|
-| page files | `node tests/check_imports.mjs`: every module parses, every relative import exists, every `$('#id')` is in `index.html`, every stylesheet and font file is in the repo, nothing loads from another site |
+| page files | `node tests/check_imports.mjs`: every module parses, every relative import exists, every `$('#id')` is in `index.html`, every stylesheet and font file is in the repo, nothing loads from another site (no `http(s)://` string in any module under `js/` or `flasher/`, vendored bundle aside) |
 | firmware | `python tests/firmware_test.py`: the bridge and TX firmware run together against a simulated ESP-NOW radio (`tests/airsim.py`, CircuitPython modules mocked) and the test checks what the bridge prints: one power step per press through 2/8/14/20 dBm, the node filter, the idle heartbeat |
 | page | `python tests/page_test.py`: opens the page in headless Chrome, runs the simulator and clicks through it; fails on any script or console error or any request to another site (`pip install playwright` to run it yourself) |
 

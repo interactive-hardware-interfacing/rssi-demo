@@ -2,7 +2,9 @@
 // every module parses, every relative import points at a file that exists,
 // every element id the scripts look up with $('#id') is in index.html, every
 // stylesheet / script / font the page loads is in the repo, and nothing is
-// loaded from another site (the page has to work offline).
+// loaded from another site (the page has to work offline). Covers js/ and
+// flasher/ (not its vendored bundle): any string in a module that starts with
+// http(s):// fails, which catches dynamic import(), fetch() and URL constants.
 //   node tests/check_imports.mjs
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -10,7 +12,8 @@ import { execFileSync } from 'node:child_process';
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const walk = d => readdirSync(d).filter(f => f !== '.git' && f !== 'node_modules').flatMap(f => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
-const files = walk(join(root, 'js')).filter(f => f.endsWith('.js'));
+const files = [...walk(join(root, 'js')), ...walk(join(root, 'flasher'))]
+  .filter(f => f.endsWith('.js') && !f.includes('/vendor/'));
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
 let bad = 0;
@@ -21,6 +24,7 @@ for (const f of files) {
   for (const m of src.matchAll(/(?:import|from)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
     if (!existsSync(resolve(dirname(f), m[1]))) { console.error(`✗ ${f}: import ${m[1]} not found`); bad++; }
   }
+  for (const m of src.matchAll(/['"`](https?:\/\/[^'"`\s]*)/g)) { console.error(`✗ ${f}: refers to ${m[1]}; modules must not load from another site`); bad++; }
   if (f.includes('/flasher/')) continue;
   for (const m of src.matchAll(/\$\('#([\w-]+)'\)/g)) {
     if (!ids.has(m[1])) { console.error(`✗ ${f}: #${m[1]} is not in index.html`); bad++; }

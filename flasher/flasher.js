@@ -5,8 +5,9 @@
 // LICENSE and NOTICE in this directory, and LICENSES.md at the repo root).
 //
 // Wraps Espressif's esptool-js (Apache-2.0), vendored in vendor/esptool-js/
-// and loaded the first time it is needed; if the local copy is missing it
-// falls back to the same version on jsDelivr. If neither loads, flashing is
+// and loaded the first time it is needed. There is deliberately no CDN
+// fallback: this code erases and writes flash over Web Serial, so it only ever
+// runs the reviewed copy in this repo. If that copy doesn't load, flashing is
 // unavailable and the page says so — esptool.py from a terminal does the
 // same job.
 //
@@ -18,18 +19,13 @@ import { md5 } from './md5.js';
 
 export const ESPTOOL_VERSION = '0.7.0';                       // keep in step with vendor/esptool-js/VERSION
 export const ESPTOOL_LOCAL = new URL('./vendor/esptool-js/bundle.js', import.meta.url).href;
-export const ESPTOOL_URL = `https://cdn.jsdelivr.net/npm/esptool-js@${ESPTOOL_VERSION}/bundle.js`;
-export const BIN_URL = (boardId, version) => `https://downloads.circuitpython.org/bin/${boardId}/en_US/adafruit-circuitpython-${boardId}-en_US-${version}.bin`;
 
 let esptool = null;
 export let esptoolSource = '';
 export async function loadEsptool() {
   if (esptool) return esptool;
   try { esptool = await import(/* webpackIgnore: true */ ESPTOOL_LOCAL); esptoolSource = 'local'; return esptool; }
-  catch (e1) {
-    try { esptool = await import(/* webpackIgnore: true */ ESPTOOL_URL); esptoolSource = 'cdn'; return esptool; }
-    catch (e2) { throw new Error(`could not load esptool-js (local: ${e1.message || e1}; cdn: ${e2.message || e2}). Flashing needs that library; use esptool.py from a terminal instead.`); }
-  }
+  catch (e) { throw new Error(`could not load esptool-js (${e.message || e}). Flashing needs that library; use esptool.py from a terminal instead.`); }
 }
 
 /** adafruit-circuitpython-<board>-<lang>-<version>.bin → { boardId, lang, version }; null if not that shape. */
@@ -98,6 +94,8 @@ export async function flash({ offset = 0, eraseAll = true, baud = 460800, expect
   } finally {
     facts.seconds = Math.round((performance.now() - t0) / 100) / 10;
     try { await transport.disconnect(); } catch {}
+    // Revoke this origin's permission for the port (shared by every page on the github.io host).
+    try { await port?.forget?.(); } catch {}
   }
   return facts;
 }
