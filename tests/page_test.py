@@ -52,6 +52,7 @@ for (const d of ['1', '4']) {
 check(/n ≈/.test($('#fitline').textContent), 'two numeric marks give a path-loss fit');
 check($('#distance').value === '4', 'a manual mark leaves the distance label as typed');
 $('#distance').value = '2 yd'; $('#mark').click();
+await until(() => /Hold still/.test($('#mark').textContent), 1000);   // the label changes on the first tick, not on the click
 await until(() => /^Mark distance$/.test($('#mark').textContent), 5000);
 check(/Type numbers/.test($('#fitline').textContent) && /unknown unit "yd"/.test($('#log').textContent), 'an unknown unit is reported and drops the fit');
 setInput('#identNode', '9');
